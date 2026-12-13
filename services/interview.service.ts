@@ -2,6 +2,25 @@ import { getAdminClient } from '@/lib/supabase-admin'
 import { Interview, InterviewQuestion, InterviewSession, InterviewStatus } from '@/types/interview'
 import { aiService } from './ai.service'
 
+interface CachedInterviewEntry {
+  data: Interview
+  timestamp: number
+}
+
+// Short-lived in-memory cache and in-flight request deduplication for interview lookups
+const interviewCache = new Map<string, CachedInterviewEntry>()
+const inFlightInterviews = new Map<string, Promise<Interview | null>>()
+const INTERVIEW_CACHE_TTL_MS = 30 * 1000 // 30 seconds
+const MAX_INTERVIEW_CACHE_SIZE = 200
+
+function setCachedInterview(id: string, interview: Interview): void {
+  if (interviewCache.size >= MAX_INTERVIEW_CACHE_SIZE) {
+    const oldestKey = interviewCache.keys().next().value
+    if (oldestKey) interviewCache.delete(oldestKey)
+  }
+  interviewCache.set(id, { data: interview, timestamp: Date.now() })
+}
+
 export class InterviewService {
   /**
    * Retrieves all interviews from Supabase with fallback
@@ -39,27 +58,46 @@ export class InterviewService {
   }
 
   /**
-   * Retrieves a single interview by ID
+   * Retrieves a single interview by ID with short-lived caching and in-flight deduplication
    */
   async getInterviewById(id: string): Promise<Interview | null> {
-    try {
-      const supabase = getAdminClient()
-      const { data, error } = await supabase
-        .from('interviews')
-        .select('*')
-        .eq('id', id)
-        .single()
-
-      if (error || !data) {
-        console.warn(`[InterviewService.getInterviewById] Interview ${id} not found`)
-        return null
-      }
-
-      return this.mapDbInterview(data)
-    } catch (err: any) {
-      console.error(`[InterviewService.getInterviewById] Error fetching ${id}:`, err.message)
-      return null
+    const cached = interviewCache.get(id)
+    if (cached && Date.now() - cached.timestamp < INTERVIEW_CACHE_TTL_MS) {
+      return cached.data
     }
+
+    const existingPromise = inFlightInterviews.get(id)
+    if (existingPromise) {
+      return existingPromise
+    }
+
+    const fetchPromise = (async (): Promise<Interview | null> => {
+      try {
+        const supabase = getAdminClient()
+        const { data, error } = await supabase
+          .from('interviews')
+          .select('*')
+          .eq('id', id)
+          .single()
+
+        if (error || !data) {
+          console.warn(`[InterviewService.getInterviewById] Interview ${id} not found`)
+          return null
+        }
+
+        const mapped = this.mapDbInterview(data)
+        setCachedInterview(id, mapped)
+        return mapped
+      } catch (err: any) {
+        console.error(`[InterviewService.getInterviewById] Error fetching ${id}:`, err.message)
+        return null
+      } finally {
+        inFlightInterviews.delete(id)
+      }
+    })()
+
+    inFlightInterviews.set(id, fetchPromise)
+    return fetchPromise
   }
 
   /**
@@ -105,6 +143,7 @@ export class InterviewService {
    * Updates interview status
    */
   async updateStatus(id: string, status: InterviewStatus): Promise<boolean> {
+    interviewCache.delete(id)
     try {
       const supabase = getAdminClient()
       const { error } = await supabase
@@ -123,6 +162,7 @@ export class InterviewService {
    * Saves interview session progress & answers
    */
   async saveSession(interviewId: string, sessionData: Partial<InterviewSession>): Promise<any> {
+    interviewCache.delete(interviewId)
     const supabase = getAdminClient()
 
     const { data, error } = await supabase
