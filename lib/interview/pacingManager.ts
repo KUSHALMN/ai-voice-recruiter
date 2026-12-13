@@ -22,13 +22,27 @@ export interface PacingEvaluation {
   paceColor: string
   timeRemainingSeconds: number
   percentTimeRemaining: number
+  minQuestionBufferSeconds: number
+  shouldAllowFollowUp: boolean
+  recommendedSecondsForNextQuestion: number
 }
 
-// Minimum buffer time required to begin and properly answer a new question (75 seconds)
+// Minimum buffer time required to begin and properly answer a new question (75 seconds default)
 export const MIN_QUESTION_TIME_BUFFER_SECONDS = 75
 
 // Buffer time for interview intro and outro (in minutes)
 export const SETUP_AND_WRAPUP_BUFFER_MINUTES = 1.5
+
+/**
+ * Returns the minimum remaining seconds needed to ask and answer a new question,
+ * scaled for shorter interviews so they use their full scheduled time.
+ */
+export function getMinimumQuestionBufferSeconds(durationMinutes: number = 15): number {
+  const duration = Math.max(1, durationMinutes || 15)
+  if (duration <= 5) return 35
+  if (duration <= 10) return 50
+  return MIN_QUESTION_TIME_BUFFER_SECONDS
+}
 
 /**
  * Calculates realistic question count targets based on interview duration and type.
@@ -51,7 +65,9 @@ export function calculateTargetQuestions(
     idealSecondsPerQ = 180 // ~3 minutes
   }
 
-  const effectiveSeconds = Math.max(60, (duration * 60) - (SETUP_AND_WRAPUP_BUFFER_MINUTES * 60))
+  const setupBufferMinutes =
+    duration <= 5 ? 0.5 : duration <= 10 ? 1.0 : SETUP_AND_WRAPUP_BUFFER_MINUTES
+  const effectiveSeconds = Math.max(60, (duration * 60) - (setupBufferMinutes * 60))
   const calculatedTarget = Math.round(effectiveSeconds / idealSecondsPerQ)
 
   // Calibrate lower and upper bounds based on standard interview brackets
@@ -115,8 +131,15 @@ export function evaluateInterviewPacing(options: {
   } = options
 
   const totalDurationSeconds = Math.max(60, totalDurationMinutes * 60)
+  const minBufferSeconds = getMinimumQuestionBufferSeconds(totalDurationMinutes)
   const percentTimeRemaining = Math.max(0, Math.min(100, (timeLeftSeconds / totalDurationSeconds) * 100))
   const timeElapsedSeconds = totalDurationSeconds - timeLeftSeconds
+  const remainingQuestions = Math.max(1, targetQuestionsCount - questionsAnsweredCount)
+  const recommendedSecondsForNextQuestion = Math.max(
+    minBufferSeconds,
+    Math.round(Math.max(0, timeLeftSeconds - 20) / remainingQuestions)
+  )
+  const shouldAllowFollowUp = timeLeftSeconds >= Math.max(120, minBufferSeconds * 2)
 
   // 1. Time is practically expired (< 15 seconds)
   if (timeLeftSeconds <= 15) {
@@ -128,13 +151,16 @@ export function evaluateInterviewPacing(options: {
       statusMessage: 'Time Expired',
       paceColor: 'text-red-500',
       timeRemainingSeconds: timeLeftSeconds,
-      percentTimeRemaining
+      percentTimeRemaining,
+      minQuestionBufferSeconds: minBufferSeconds,
+      shouldAllowFollowUp: false,
+      recommendedSecondsForNextQuestion: 0
     }
   }
 
-  // 2. Wrap-up phase (< 75 seconds left)
+  // 2. Wrap-up phase (< minBufferSeconds left)
   // Not enough time to present, formulate, and answer another question without getting cut off
-  if (timeLeftSeconds < MIN_QUESTION_TIME_BUFFER_SECONDS) {
+  if (timeLeftSeconds < minBufferSeconds) {
     return {
       status: 'wrapping_up',
       canAskAnother: false,
@@ -143,22 +169,29 @@ export function evaluateInterviewPacing(options: {
       statusMessage: 'Wrapping Up',
       paceColor: 'text-amber-500',
       timeRemainingSeconds: timeLeftSeconds,
-      percentTimeRemaining
+      percentTimeRemaining,
+      minQuestionBufferSeconds: minBufferSeconds,
+      shouldAllowFollowUp: false,
+      recommendedSecondsForNextQuestion: 0
     }
   }
 
-  // 3. Final minute warning (< 120 seconds left)
-  if (timeLeftSeconds < 120) {
-    const isFinalAllowed = questionsAnsweredCount < targetQuestionsCount
+  // 3. Final question window (< 2x minBufferSeconds, capped at 120s)
+  const finalWarningThreshold = Math.min(120, Math.max(minBufferSeconds + 30, minBufferSeconds * 1.6))
+  if (timeLeftSeconds < finalWarningThreshold) {
+    const isFinalAllowed = true
     return {
       status: 'wrapping_up',
       canAskAnother: isFinalAllowed,
       isWrapUpPhase: true,
-      recommendedAction: isFinalAllowed ? 'ask_final' : 'wrap_up',
-      statusMessage: isFinalAllowed ? 'Final Question' : 'Wrapping Up',
+      recommendedAction: 'ask_final',
+      statusMessage: 'Final Question',
       paceColor: 'text-amber-500',
       timeRemainingSeconds: timeLeftSeconds,
-      percentTimeRemaining
+      percentTimeRemaining,
+      minQuestionBufferSeconds: minBufferSeconds,
+      shouldAllowFollowUp: false,
+      recommendedSecondsForNextQuestion: Math.max(30, timeLeftSeconds - 15)
     }
   }
 
@@ -188,6 +221,9 @@ export function evaluateInterviewPacing(options: {
     statusMessage,
     paceColor,
     timeRemainingSeconds: timeLeftSeconds,
-    percentTimeRemaining
+    percentTimeRemaining,
+    minQuestionBufferSeconds: minBufferSeconds,
+    shouldAllowFollowUp,
+    recommendedSecondsForNextQuestion
   }
 }

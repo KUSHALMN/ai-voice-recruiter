@@ -4,7 +4,7 @@ import { verifyCandidateJWT } from '@/lib/auth-candidate'
 import { evaluateAnswer } from '@/lib/ai/evaluateAnswer'
 import { evaluateVoiceAuthenticity } from '@/lib/security/voiceAuthenticity'
 import { AdaptiveDifficultyEngine, Question } from '@/lib/ai/adaptiveDifficulty'
-import { calculateTargetQuestions, evaluateInterviewPacing, MIN_QUESTION_TIME_BUFFER_SECONDS } from '@/lib/interview/pacingManager'
+import { calculateTargetQuestions, evaluateInterviewPacing, getMinimumQuestionBufferSeconds } from '@/lib/interview/pacingManager'
 import Groq from 'groq-sdk'
 
 export const runtime = 'nodejs'
@@ -112,10 +112,10 @@ export async function POST(
       return NextResponse.json({ error: 'Forbidden. Interview ID mismatch.' }, { status: 403 })
     }
 
-    // 3. Fetch interview details (including duration for pacing)
+    // 3. Fetch interview details (including duration and interview_type for exact pacing)
     const { data: interview, error: intErr } = await supabase
       .from('interviews')
-      .select('id, job_title, job_description, duration, parsed_resume, question_set')
+      .select('id, job_title, job_description, interview_type, duration, parsed_resume, question_set')
       .eq('id', session.interview_id)
       .single()
 
@@ -158,7 +158,8 @@ export async function POST(
 
     // 7. Time-Budgeted Pacing Evaluation
     const totalDurationMinutes = interview.duration || 15
-    const pacingTargets = calculateTargetQuestions(totalDurationMinutes, interview.job_title)
+    const minBufferSeconds = getMinimumQuestionBufferSeconds(totalDurationMinutes)
+    const pacingTargets = calculateTargetQuestions(totalDurationMinutes, interview.interview_type || 'technical')
     const questionsAnsweredCount = (session.answers?.length || 0) + 1
     const remainingSeconds = typeof timeLeft === 'number' ? timeLeft : null
 
@@ -172,7 +173,7 @@ export async function POST(
       })
     }
 
-    // 8. Select or Generate next question (Time-gated)
+    // 8. Select or Generate next question (Strictly time-driven)
     let nextQuestionObj: Question | null = null
     
     // Find all answered question IDs so far in this session
@@ -181,15 +182,17 @@ export async function POST(
       .filter(q => askedQuestionsText.includes(q.text) || q.id === questionId)
       .map(q => q.id)
 
-    // Check if time or max questions limit is reached
-    const isOutOfTime = remainingSeconds !== null && remainingSeconds < MIN_QUESTION_TIME_BUFFER_SECONDS
-    const hasExceededQuestionCap = questionsAnsweredCount >= pacingTargets.maxQuestions
+    // Stop only when remaining time cannot fit another question, or max cap reached with little time left.
+    // If the candidate finishes early with ample time remaining, keep the interview flowing with a dynamic question.
+    const isOutOfTime = remainingSeconds !== null && remainingSeconds < minBufferSeconds
+    const hasPlentyOfTimeLeft = remainingSeconds !== null && remainingSeconds >= minBufferSeconds * 2
+    const hasExceededQuestionCap = questionsAnsweredCount >= pacingTargets.maxQuestions && !hasPlentyOfTimeLeft
     const shouldStopAsking = isOutOfTime || hasExceededQuestionCap
 
     if (shouldStopAsking) {
-      console.log(`⏱️ Pacing cap triggered: remaining=${remainingSeconds}s, answered=${questionsAnsweredCount}/${pacingTargets.targetQuestions} (max=${pacingTargets.maxQuestions}) -> transitioning to wrap-up`)
+      console.log(`⏱️ Pacing cap triggered: remaining=${remainingSeconds}s (minBuf=${minBufferSeconds}s), answered=${questionsAnsweredCount}/${pacingTargets.targetQuestions} (max=${pacingTargets.maxQuestions}) -> transitioning to wrap-up`)
       nextQuestionObj = null
-    } else if (action.shouldAddBonusQuestion && action.bonusQuestionHint && (remainingSeconds === null || remainingSeconds > 150)) {
+    } else if (action.shouldAddBonusQuestion && action.bonusQuestionHint && (remainingSeconds === null || remainingSeconds > Math.max(120, minBufferSeconds * 2))) {
       console.log(`🌟 Triggering dynamic bonus question: ${action.bonusQuestionHint}`)
       nextQuestionObj = await generateDynamicQuestion(
         interview.job_title,
@@ -199,6 +202,17 @@ export async function POST(
       )
     } else {
       nextQuestionObj = engine.getNextQuestion(questionPool, answeredIds)
+      // If the static pool is exhausted but significant time remains, generate a fresh question to match duration
+      if (!nextQuestionObj && hasPlentyOfTimeLeft) {
+        const remainingMinutes = Math.max(1, Math.round((remainingSeconds as number) / 60))
+        console.log(`⏱️ Pool exhausted with ~${remainingMinutes}m left — generating time-matched question`)
+        nextQuestionObj = await generateDynamicQuestion(
+          interview.job_title,
+          interview.job_description || '',
+          `We have approximately ${remainingMinutes} minutes remaining. Ask a focused, non-repetitive question that fits within ~${Math.round((pacingEval?.recommendedSecondsForNextQuestion || 120) / 60 * 10) / 10} minutes.`,
+          interview.parsed_resume
+        )
+      }
     }
 
     // 9. Prepare update arrays
@@ -259,7 +273,10 @@ export async function POST(
         statusMessage: pacingEval.statusMessage,
         isWrapUpPhase: pacingEval.isWrapUpPhase,
         targetQuestions: pacingTargets.targetQuestions,
-        maxQuestions: pacingTargets.maxQuestions
+        maxQuestions: pacingTargets.maxQuestions,
+        minQuestionBufferSeconds: pacingEval.minQuestionBufferSeconds,
+        shouldAllowFollowUp: pacingEval.shouldAllowFollowUp,
+        recommendedSecondsForNextQuestion: pacingEval.recommendedSecondsForNextQuestion
       } : null
     })
 

@@ -12,7 +12,7 @@ import type { QuestionSet, GeneratedQuestion } from '@/types/resume'
 import ResumeModal from '@/components/interview/ResumeModal'
 import { InterviewSessionManager, InterviewState } from '@/lib/interview/sessionManager'
 import { AdaptiveDifficultyEngine } from '@/lib/ai/adaptiveDifficulty'
-import { calculateTargetQuestions, evaluateInterviewPacing, MIN_QUESTION_TIME_BUFFER_SECONDS } from '@/lib/interview/pacingManager'
+import { calculateTargetQuestions, evaluateInterviewPacing, getMinimumQuestionBufferSeconds } from '@/lib/interview/pacingManager'
 import ProgressBar from '@/components/interview/ProgressBar'
 import VoiceWave from '@/components/interview/VoiceWave'
 import { DEMO_REPORTS_MAP } from '@/lib/demo-data'
@@ -72,6 +72,32 @@ export default function InterviewPage() {
   const scoresRef = useRef<InterviewScores[]>([])
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const timeLeftRef = useRef(0)
+  const deadlineRef = useRef<number | null>(null)
+
+  const startCountdownTimer = (secondsRemaining: number) => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+    const clampedSeconds = Math.max(0, Math.round(secondsRemaining))
+    deadlineRef.current = Date.now() + clampedSeconds * 1000
+    timeLeftRef.current = clampedSeconds
+    setTimeLeft(clampedSeconds)
+
+    timerRef.current = setInterval(() => {
+      if (deadlineRef.current === null) return
+      const nextTime = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000))
+      timeLeftRef.current = nextTime
+      setTimeLeft(nextTime)
+      if (nextTime <= 0 && !isEndingRef.current) {
+        if (timerRef.current) {
+          clearInterval(timerRef.current)
+          timerRef.current = null
+        }
+        endInterview()
+      }
+    }, 500)
+  }
 
   // References to avoid stale closure issues in speech event loop
   const sessionIdRef = useRef<string | null>(null)
@@ -650,7 +676,7 @@ export default function InterviewPage() {
           candidateName: interview.candidate_name,
           enableProbing: interview.enable_probing,
           language: selectedLanguage,
-          isWrapUpPhase: isWrapUpPhase || timeLeftRef.current < MIN_QUESTION_TIME_BUFFER_SECONDS || !nextQuestion
+          isWrapUpPhase: isWrapUpPhase || timeLeftRef.current < getMinimumQuestionBufferSeconds(interview?.duration || 15) || !nextQuestion
         })
       })
       const data = await res.json()
@@ -727,18 +753,8 @@ export default function InterviewPage() {
     setQuestionsLoaded(true)
     setShowResumeModal(false)
 
-    // Start countdown timer
-    timerRef.current = setInterval(() => {
-      setTimeLeft(prev => {
-        const nextTime = prev <= 1 ? 0 : prev - 1
-        timeLeftRef.current = nextTime
-        if (nextTime <= 0 && !isEndingRef.current) {
-          endInterview()
-          return 0
-        }
-        return nextTime
-      })
-    }, 1000)
+    // Start wall-clock synced countdown timer (clears any previous interval)
+    startCountdownTimer(timeLeftRef.current)
 
     if (nextQObj) {
       toast.success('Session restored!')
@@ -813,17 +829,7 @@ export default function InterviewPage() {
     setUsedQuestionIds(updatedUsedIds)
     usedQuestionIdsRef.current = updatedUsedIds
 
-    timerRef.current = setInterval(() => {
-      setTimeLeft(prev => {
-        const nextTime = prev <= 1 ? 0 : prev - 1
-        timeLeftRef.current = nextTime
-        if (nextTime <= 0 && !isEndingRef.current) {
-          endInterview()
-          return 0
-        }
-        return nextTime
-      })
-    }, 1000)
+    startCountdownTimer(timeLeftRef.current)
 
     try {
       await playPreRecordedAudio('greeting.mp3')
@@ -970,7 +976,8 @@ export default function InterviewPage() {
         setDifficultyLevel(currentDiff)
 
         const remainingSeconds = timeLeftRef.current
-        const isTimeShort = remainingSeconds < MIN_QUESTION_TIME_BUFFER_SECONDS
+        const minBufferSeconds = getMinimumQuestionBufferSeconds(interview?.duration || 15)
+        const isTimeShort = remainingSeconds < minBufferSeconds
         const shouldWrapUp = isTimeShort || evaluation.isWrapUp || !evaluation.nextQuestion
 
         let finalAudioText = ''
@@ -992,8 +999,11 @@ export default function InterviewPage() {
           const conversationalData = await generateConversationalResponse(question, answer, nextQText, false)
           finalAudioText = conversationalData.responseText
 
-          // Dynamic Probing Injection (only when plenty of time remains)
-          if (conversationalData.isFollowUp && conversationalData.followUpQuestion && remainingSeconds > 120) {
+          // Dynamic Probing Injection (only when time budget explicitly allows follow-ups)
+          const allowFollowUp =
+            (evaluation.pacing?.shouldAllowFollowUp ?? true) &&
+            remainingSeconds >= Math.max(120, minBufferSeconds * 2)
+          if (conversationalData.isFollowUp && conversationalData.followUpQuestion && allowFollowUp) {
             qs.splice(index + 1, 0, conversationalData.followUpQuestion)
             setQuestions([...qs])
             questionsRef.current = qs
