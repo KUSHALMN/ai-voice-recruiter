@@ -428,21 +428,21 @@ export default function ReportDetailPage() {
             <motion.div
               initial={false}
               animate={{ opacity: 1, y: 0 }}
-              className="mb-6 bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl p-5 shadow-lg border border-slate-800"
+              className="mb-6 bg-white text-slate-900 rounded-2xl p-5 shadow-sm border border-slate-200"
             >
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-xl shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-xl shrink-0">
                     {atsSyncResult ? ATS_PROVIDERS_INFO[atsSyncResult.provider].logo : '🔄'}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h3 className="font-semibold text-white text-base">Applicant Tracking System (ATS) Gateway</h3>
-                      <span className="bg-emerald-500/20 text-emerald-300 text-xs px-2.5 py-0.5 rounded-full border border-emerald-500/30 font-medium">
+                      <h3 className="font-semibold text-slate-900 text-base">Applicant Tracking System (ATS) Gateway</h3>
+                      <span className="bg-emerald-50 text-emerald-700 text-xs px-2.5 py-0.5 rounded-full border border-emerald-200 font-medium">
                         {atsSyncResult ? `${ATS_PROVIDERS_INFO[atsSyncResult.provider].name} Synced` : 'Enterprise Ready'}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {atsSyncResult 
                         ? `Receipt: ${atsSyncResult.candidateId} • Synced at ${new Date(atsSyncResult.syncedAt).toLocaleTimeString()} (${atsSyncResult.statusMessage})`
                         : 'Direct 1-click sync of scores, transcripts, and proctoring audit logs to candidate ATS profiles.'}
@@ -460,8 +460,8 @@ export default function ReportDetailPage() {
                         disabled={isSyncingAts}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                           isCurrent
-                            ? 'bg-emerald-500 text-white shadow-sm'
-                            : 'bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15'
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
                       >
                         <span>{ATS_PROVIDERS_INFO[prov].logo}</span>
