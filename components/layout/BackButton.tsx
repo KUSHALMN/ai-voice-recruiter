@@ -10,6 +10,7 @@ interface BackButtonProps {
   className?: string
   variant?: 'default' | 'subtle' | 'outline' | 'pill'
   onClick?: () => void
+  alwaysUseFallback?: boolean
 }
 
 export default function BackButton({
@@ -17,7 +18,8 @@ export default function BackButton({
   fallbackUrl = '/dashboard',
   className = '',
   variant = 'default',
-  onClick
+  onClick,
+  alwaysUseFallback = false
 }: BackButtonProps) {
   const router = useRouter()
 
@@ -27,7 +29,7 @@ export default function BackButton({
       return
     }
 
-    if (typeof window !== 'undefined' && window.history.length > 1) {
+    if (!alwaysUseFallback && typeof window !== 'undefined' && window.history.length > 1) {
       router.back()
     } else {
       router.push(fallbackUrl)

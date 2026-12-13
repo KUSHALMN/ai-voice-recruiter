@@ -95,7 +95,7 @@ export default function SharedReportPage() {
     <div className="min-h-screen bg-slate-50 py-8 sm:py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto">
         <div className="mb-6">
-          <BackButton fallbackUrl="/" label="Back to Home" />
+          <BackButton fallbackUrl="/" label="Back to Home" alwaysUseFallback />
         </div>
         {/* Header branding */}
         <div className="flex items-center justify-center gap-2 mb-8">

@@ -163,7 +163,7 @@ export default function LoginPage() {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-green-50 relative">
       {/* Back to Home Button */}
       <div className="absolute top-4 left-4 sm:top-6 sm:left-6 z-30">
-        <BackButton fallbackUrl="/" label="Back to Home" />
+        <BackButton fallbackUrl="/" label="Back to Home" alwaysUseFallback />
       </div>
 
       <div className="grid lg:grid-cols-[60%_40%] min-h-screen">
