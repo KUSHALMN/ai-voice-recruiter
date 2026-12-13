@@ -45,13 +45,17 @@ const KNOWN_SKILL_PATTERNS = [
   'supabase', 'prisma', 'drizzle', 'trpc', 'webrtc', 'livekit', 'svelte', 'vitest', 'playwright', 'cypress', 'langchain', 'llamaindex'
 ]
 
+const COMPILED_SKILL_PATTERNS = KNOWN_SKILL_PATTERNS.map((skill) => {
+  const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return { skill, regex: new RegExp(`\\b${escaped}\\b`, 'i') }
+})
+
+const HAS_METRICS_REGEX = /\d+[%$kKmMbB]?|\b\d{1,4}\b/
+
 function detectSkills(text: string): string[] {
-  const lower = text.toLowerCase()
   const found: string[] = []
-  for (const skill of KNOWN_SKILL_PATTERNS) {
-    const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i')
-    if (regex.test(lower)) {
+  for (const { skill, regex } of COMPILED_SKILL_PATTERNS) {
+    if (regex.test(text)) {
       found.push(skill)
     }
   }
@@ -62,7 +66,7 @@ function createChunk(index: number, content: string, section: string): TextChunk
   const wordCount = content.split(/\s+/).filter(Boolean).length
   const characterCount = content.length
   const tokenEstimate = Math.ceil(characterCount / 4)
-  const hasMetrics = /\d+[%$kKmMbB]?|\b\d{1,4}\b/.test(content)
+  const hasMetrics = HAS_METRICS_REGEX.test(content)
   const detectedSkills = detectSkills(content)
   const hasSkills = detectedSkills.length > 0
 
