@@ -108,7 +108,11 @@ export async function generateEmbedding(text: string): Promise<number[]> {
   const cacheKey = getEmbeddingCacheKey(cleanText)
 
   if (embeddingCache.has(cacheKey)) {
-    return embeddingCache.get(cacheKey)!
+    const cached = embeddingCache.get(cacheKey)!
+    // Refresh key recency for true LRU eviction
+    embeddingCache.delete(cacheKey)
+    embeddingCache.set(cacheKey, cached)
+    return cached
   }
 
   // 1. Check for Gemini API key
@@ -186,19 +190,34 @@ export async function generateBatchEmbeddings(texts: string[], batchSize = 10): 
  * Range: -1.0 to 1.0 (typically 0.0 to 1.0 for normalized positive spaces)
  */
 export function cosineSimilarity(vecA: number[], vecB: number[]): number {
-  if (vecA.length !== vecB.length || vecA.length === 0) return 0
+  const len = vecA.length
+  if (len !== vecB.length || len === 0) return 0
 
   let dotProduct = 0
   let normA = 0
   let normB = 0
 
-  for (let i = 0; i < vecA.length; i++) {
-    dotProduct += vecA[i] * vecB[i]
-    normA += vecA[i] * vecA[i]
-    normB += vecB[i] * vecB[i]
+  // 4-way unrolled accumulation for 768-dim embeddings
+  const limit = len - (len % 4)
+  let i = 0
+  for (; i < limit; i += 4) {
+    const a0 = vecA[i], b0 = vecB[i]
+    const a1 = vecA[i + 1], b1 = vecB[i + 1]
+    const a2 = vecA[i + 2], b2 = vecB[i + 2]
+    const a3 = vecA[i + 3], b3 = vecB[i + 3]
+
+    dotProduct += a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3
+    normA += a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3
+    normB += b0 * b0 + b1 * b1 + b2 * b2 + b3 * b3
+  }
+  for (; i < len; i++) {
+    const a = vecA[i], b = vecB[i]
+    dotProduct += a * b
+    normA += a * a
+    normB += b * b
   }
 
-  const denominator = Math.sqrt(normA) * Math.sqrt(normB)
+  const denominator = Math.sqrt(normA * normB)
   if (denominator === 0) return 0
 
   return Math.max(-1, Math.min(1, dotProduct / denominator))
