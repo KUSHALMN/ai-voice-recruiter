@@ -34,18 +34,6 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, (m) => '\\' + m)
 }
 
-function entityMatchesContext(entity: string, context: string): boolean {
-  if (context.includes(entity)) return true
-  const aliases = TECH_SYNONYMS[entity]
-  if (aliases) {
-    for (const alias of aliases) {
-      const reg = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'i')
-      if (reg.test(context)) return true
-    }
-  }
-  return false
-}
-
 const COMMON_TECH = [
   'react', 'next.js', 'vue', 'angular', 'node.js', 'express', 'nest.js', 'python',
   'django', 'fastapi', 'flask', 'typescript', 'javascript', 'golang', 'rust',
@@ -55,32 +43,53 @@ const COMMON_TECH = [
   'vitest', 'jest', 'playwright', 'cypress', 'linux', 'tailwind', 'microservices'
 ]
 
+// Precompile synonym and tech entity regexes once at module load
+const COMPILED_SYNONYM_REGEXES: Record<string, RegExp[]> = Object.fromEntries(
+  Object.entries(TECH_SYNONYMS).map(([canonical, aliases]) => [
+    canonical,
+    aliases.map((alias) => new RegExp(`\\b${escapeRegex(alias)}\\b`, 'i')),
+  ])
+)
+
+const COMPILED_SYNONYM_ENTRIES = Object.entries(COMPILED_SYNONYM_REGEXES)
+
+const COMPILED_COMMON_TECH = COMMON_TECH.map((tech) => ({
+  tech,
+  regex: new RegExp(`\\b${escapeRegex(tech)}\\b`, 'i'),
+}))
+
+function entityMatchesContext(entity: string, context: string): boolean {
+  if (context.includes(entity)) return true
+  const aliasRegexes = COMPILED_SYNONYM_REGEXES[entity]
+  if (aliasRegexes) {
+    for (const reg of aliasRegexes) {
+      if (reg.test(context)) return true
+    }
+  }
+  return false
+}
+
 /**
  * Extracts named technical entities, frameworks, libraries, and claims from text,
  * canonicalizing common synonyms and abbreviations.
  */
 function extractTechnicalEntities(text: string): string[] {
-  const lower = text.toLowerCase()
   const detected = new Set<string>()
 
-  // 1. Check synonym dictionary and map to canonical names
-  for (const [canonical, aliases] of Object.entries(TECH_SYNONYMS)) {
-    for (const alias of aliases) {
-      const reg = new RegExp(`\\b${escapeRegex(alias)}\\b`, 'i')
-      if (reg.test(lower)) {
+  // 1. Check precompiled synonym dictionary and map to canonical names
+  for (const [canonical, regexes] of COMPILED_SYNONYM_ENTRIES) {
+    for (const reg of regexes) {
+      if (reg.test(text)) {
         detected.add(canonical)
         break
       }
     }
   }
 
-  // 2. Check remaining common tech list
-  for (const tech of COMMON_TECH) {
-    if (!detected.has(tech)) {
-      const reg = new RegExp(`\\b${escapeRegex(tech)}\\b`, 'i')
-      if (reg.test(lower)) {
-        detected.add(tech)
-      }
+  // 2. Check remaining precompiled common tech list
+  for (const { tech, regex } of COMPILED_COMMON_TECH) {
+    if (!detected.has(tech) && regex.test(text)) {
+      detected.add(tech)
     }
   }
 
