@@ -70,8 +70,9 @@ export function tokenizeText(text: string): string[] {
  *  - b: document length normalization parameter (default: 0.75)
  */
 export class BM25Index {
-  private documents: Map<string, { content: string; metadata?: Record<string, any>; tokens: string[] }> = new Map()
+  private documents: Map<string, { content: string; metadata?: Record<string, any>; termCounts: Map<string, number> }> = new Map()
   private docLengths: Map<string, number> = new Map()
+  private totalDocLength: number = 0
   private avgDocLength: number = 0
   private docFrequencies: Map<string, number> = new Map()
   private totalDocs: number = 0
@@ -84,21 +85,40 @@ export class BM25Index {
   }
 
   /**
-   * Adds or updates a document in the index
+   * Adds or updates a document in the index with precomputed term frequencies.
    */
   public addDocument(id: string, content: string, metadata?: Record<string, any>): void {
-    const tokens = tokenizeText(content)
-    this.documents.set(id, { content, metadata, tokens })
-    this.docLengths.set(id, tokens.length)
+    // If updating an existing document, remove its previous length and DF contributions
+    const existing = this.documents.get(id)
+    if (existing) {
+      this.totalDocLength -= this.docLengths.get(id) || 0
+      existing.termCounts.forEach((_, term) => {
+        const nextDf = (this.docFrequencies.get(term) || 1) - 1
+        if (nextDf <= 0) {
+          this.docFrequencies.delete(term)
+        } else {
+          this.docFrequencies.set(term, nextDf)
+        }
+      })
+    }
 
-    // Update vocabulary document frequencies
-    const uniqueTokens = new Set(tokens)
-    uniqueTokens.forEach(t => {
+    const tokens = tokenizeText(content)
+    const termCounts = new Map<string, number>()
+    for (const t of tokens) {
+      termCounts.set(t, (termCounts.get(t) || 0) + 1)
+    }
+
+    this.documents.set(id, { content, metadata, termCounts })
+    this.docLengths.set(id, tokens.length)
+    this.totalDocLength += tokens.length
+
+    // Update vocabulary document frequencies once per unique term
+    termCounts.forEach((_, t) => {
       this.docFrequencies.set(t, (this.docFrequencies.get(t) || 0) + 1)
     })
 
     this.totalDocs = this.documents.size
-    this.recomputeAvgDocLength()
+    this.avgDocLength = this.totalDocs > 0 ? this.totalDocLength / this.totalDocs : 0
   }
 
   /**
@@ -110,18 +130,6 @@ export class BM25Index {
     }
   }
 
-  private recomputeAvgDocLength(): void {
-    if (this.totalDocs === 0) {
-      this.avgDocLength = 0
-      return
-    }
-    let totalLength = 0
-    this.docLengths.forEach(len => {
-      totalLength += len
-    })
-    this.avgDocLength = totalLength / this.totalDocs
-  }
-
   /**
    * Scores all documents in the index against a search query using BM25.
    */
@@ -129,30 +137,33 @@ export class BM25Index {
     const queryTokens = tokenizeText(query)
     if (queryTokens.length === 0 || this.totalDocs === 0) return []
 
+    // Precompute IDF once per unique query token
+    const uniqueQueryTerms = Array.from(new Set(queryTokens))
+    const queryIdfs = new Map<string, number>()
+    for (const qToken of uniqueQueryTerms) {
+      const df = this.docFrequencies.get(qToken) || 0
+      if (df > 0) {
+        queryIdfs.set(qToken, Math.log(1 + (this.totalDocs - df + 0.5) / (df + 0.5)))
+      }
+    }
+    if (queryIdfs.size === 0) return []
+
+    const avgLen = this.avgDocLength || 1
     const scores: { id: string; score: number }[] = []
 
     this.documents.forEach((doc, id) => {
       const docLen = this.docLengths.get(id) || 1
+      const lengthNorm = this.k1 * (1 - this.b + this.b * (docLen / avgLen))
       let score = 0
 
-      // Count term frequencies in this document
-      const termCounts: Record<string, number> = {}
-      for (const t of doc.tokens) {
-        termCounts[t] = (termCounts[t] || 0) + 1
-      }
-
       for (const qToken of queryTokens) {
-        const tf = termCounts[qToken] || 0
-        if (tf === 0) continue
+        const tf = doc.termCounts.get(qToken)
+        if (!tf) continue
+        const idf = queryIdfs.get(qToken)
+        if (idf === undefined) continue
 
-        const df = this.docFrequencies.get(qToken) || 0
-        // Standard Lucene/BM25 IDF formula
-        const idf = Math.log(1 + (this.totalDocs - df + 0.5) / (df + 0.5))
-
-        // BM25 TF formula with document length penalization
         const numerator = tf * (this.k1 + 1)
-        const denominator = tf + this.k1 * (1 - this.b + this.b * (docLen / (this.avgDocLength || 1)))
-        score += idf * (numerator / denominator)
+        score += idf * (numerator / (tf + lengthNorm))
       }
 
       if (score > 0) {
