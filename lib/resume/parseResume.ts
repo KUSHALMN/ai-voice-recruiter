@@ -8,7 +8,7 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY || '',
 })
 
-const GROQ_MODEL = 'llama-3.3-70b-versatile'
+import { createGroqCompletionWithFallback } from '@/lib/ai/groqModels'
 
 /**
  * Parses a PDF resume from a signed URL, extracts its text, and structures it into
@@ -95,9 +95,8 @@ Target JSON Schema:
   // 4. Query Groq with JSON mode enabled
   let structuredData: ParsedResume
   try {
-    const chatCompletion = await groq.chat.completions.create({
+    const chatCompletion = await createGroqCompletionWithFallback(groq, {
       messages: [{ role: 'user', content: prompt }],
-      model: GROQ_MODEL,
       temperature: 0.1, // High determinism
       response_format: { type: 'json_object' } // Restricts response to valid JSON only
     })

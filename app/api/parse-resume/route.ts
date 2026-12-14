@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import Groq from 'groq-sdk'
+import { createGroqCompletionWithFallback } from '@/lib/ai/groqModels'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -164,8 +165,7 @@ Respond ONLY with a valid JSON object matching the following structure:
   "summary": "<2-sentence executive summary of the candidate's core strength and background>"
 }`
 
-        const completion = await groq.chat.completions.create({
-          model: 'llama-3.3-70b-versatile',
+        const completion = await createGroqCompletionWithFallback(groq, {
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.2,
           response_format: { type: 'json_object' },

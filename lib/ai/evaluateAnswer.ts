@@ -4,7 +4,7 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY || '',
 })
 
-const GROQ_MODEL = 'llama-3.3-70b-versatile'
+import { createGroqCompletionWithFallback } from '@/lib/ai/groqModels'
 
 export interface AnswerScore {
   score: number
@@ -91,9 +91,8 @@ JSON Schema:
 }`
 
   try {
-    const chatCompletion = await groq.chat.completions.create({
+    const chatCompletion = await createGroqCompletionWithFallback(groq, {
       messages: [{ role: 'user', content: prompt }],
-      model: GROQ_MODEL,
       temperature: 0.1, // Low temperature for consistent rating criteria
       response_format: { type: 'json_object' }
     })
