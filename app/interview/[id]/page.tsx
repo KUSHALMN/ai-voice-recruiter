@@ -15,6 +15,7 @@ import { AdaptiveDifficultyEngine } from '@/lib/ai/adaptiveDifficulty'
 import { calculateTargetQuestions, evaluateInterviewPacing, getMinimumQuestionBufferSeconds } from '@/lib/interview/pacingManager'
 import ProgressBar from '@/components/interview/ProgressBar'
 import VoiceWave from '@/components/interview/VoiceWave'
+import AiraAvatar from '@/components/interview/AiraAvatar'
 import { DEMO_REPORTS_MAP } from '@/lib/demo-data'
 import { SUPPORTED_LANGUAGES, getLanguageByCode } from '@/lib/languages'
 import { SkeletonInterviewRoom } from '@/components/ui/Skeleton'
@@ -108,6 +109,7 @@ export default function InterviewPage() {
 
   const startedRef = useRef(false)
   const completedRef = useRef(false)
+  const violationCountRef = useRef(0)
   const [isFullscreen, setIsFullscreen] = useState(false)
 
   // Keep refs synchronized to eliminate stale closure bugs
@@ -121,24 +123,25 @@ export default function InterviewPage() {
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {})
+      document.documentElement.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => { })
     } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {})
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => { })
     }
   }
 
   const logViolation = (type: string) => {
     if (!startedRef.current || completedRef.current) return
 
-    setViolationCount(prev => {
-      const nextCount = prev + 1
-      if (nextCount === 1) {
-        toast.error('⚠️ Proctoring alert: Event recorded. Please maintain full focus on the interview.', { duration: 4500, icon: '🛡️' })
-      } else if (nextCount === 3) {
-        toast.error('🚨 Serious Warning: 3 proctoring violations recorded! This is logged in your recruiter report.', { duration: 6000, icon: '⚠️' })
-      }
-      return nextCount
-    })
+    const nextCount = violationCountRef.current + 1
+    violationCountRef.current = nextCount
+    setViolationCount(nextCount)
+
+    // Trigger toast outside setState updater to avoid React "setState in render" warnings
+    if (nextCount === 1) {
+      toast.error('⚠️ Proctoring alert: Event recorded. Please maintain full focus on the interview.', { duration: 4500, icon: '🛡️' })
+    } else if (nextCount === 3) {
+      toast.error('🚨 Serious Warning: 3 proctoring violations recorded! This is logged in your recruiter report.', { duration: 6000, icon: '⚠️' })
+    }
     const timestamp = new Date().toLocaleTimeString()
     setViolationLog(prev => [...prev, `${timestamp}: ${type}`])
   }
@@ -221,6 +224,7 @@ export default function InterviewPage() {
 
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const currentTranscriptRef = useRef<string>('')
+  const finishListeningRef = useRef<(() => void) | null>(null)
 
   const initSpeech = () => {
     if (typeof window !== 'undefined') {
@@ -376,19 +380,23 @@ export default function InterviewPage() {
     } catch {
       setSpeaking(false)
 
-      // Fallback to browser TTS
+      // Fallback to browser TTS with safety timeout so await playVoice() never hangs
       try {
         return await new Promise<boolean>((resolve) => {
+          const estimatedMs = Math.min(25000, Math.max(4000, text.length * 75))
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            clearTimeout(safetyTimer)
+            setSpeaking(false)
+            resolve(true)
+          }
+          const safetyTimer = setTimeout(finish, estimatedMs)
           const utterance = new SpeechSynthesisUtterance(text)
-          utterance.rate = 0.9
-          utterance.onend = () => {
-            setSpeaking(false)
-            resolve(true)
-          }
-          utterance.onerror = () => {
-            setSpeaking(false)
-            resolve(true)
-          }
+          utterance.rate = 0.95
+          utterance.onend = finish
+          utterance.onerror = finish
           speechSynthesis.speak(utterance)
         })
       } catch {
@@ -436,8 +444,33 @@ export default function InterviewPage() {
       currentTranscriptRef.current = ''
       setTranscript('')
 
-      let finalTranscript = ''
+      let accumulatedFinal = ''
+      let lastInterim = ''
       let lastConfidence = 1.0 // Track ASR confidence from final results
+      let shouldContinueListening = true
+      let networkRetries = 0
+      let settled = false
+
+      const finishNow = () => {
+        shouldContinueListening = false
+        if (silenceTimerRef.current) {
+          clearTimeout(silenceTimerRef.current)
+          silenceTimerRef.current = null
+        }
+        try {
+          recognition.stop()
+        } catch {
+          // If already stopped, settle immediately
+          if (!settled) {
+            settled = true
+            finishListeningRef.current = null
+            setListening(false)
+            resolve(currentTranscriptRef.current + '|||' + lastConfidence.toFixed(3))
+          }
+        }
+      }
+
+      finishListeningRef.current = finishNow
 
       // Clear any old timers
       if (silenceTimerRef.current) {
@@ -445,12 +478,12 @@ export default function InterviewPage() {
       }
 
       recognition.onresult = (event: SpeechRecognitionEvent) => {
+        let sessionFinal = ''
         let interimTranscript = ''
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
+        for (let i = 0; i < event.results.length; ++i) {
           if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript + ' '
-            // Capture ASR confidence from final result
+            sessionFinal += event.results[i][0].transcript + ' '
             if (event.results[i][0].confidence !== undefined) {
               lastConfidence = event.results[i][0].confidence
             }
@@ -459,50 +492,102 @@ export default function InterviewPage() {
           }
         }
 
-        const fullText = (finalTranscript + interimTranscript).trim()
+        lastInterim = interimTranscript
+        const fullText = (accumulatedFinal + sessionFinal + interimTranscript).trim()
 
-        // Only update state if there's actual speech
         if (fullText) {
           currentTranscriptRef.current = fullText
           setTranscript(fullText)
         }
 
-        // Voice Activity Detection: Reset silence timer
+        // Voice Activity Detection: Reset silence timer on every word spoken
         if (silenceTimerRef.current) {
           clearTimeout(silenceTimerRef.current)
         }
 
-        // 4 seconds of silence triggers auto-submit
+        // Wait 5.5s of silence after speech before auto-submitting so natural pauses don't cut off
         silenceTimerRef.current = setTimeout(() => {
-
-          try {
-            recognition.stop()
-          } catch (e) { }
-        }, 4000)
+          finishNow()
+        }, 5500)
       }
 
       recognition.onend = () => {
-        setListening(false)
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current)
+        // Persist whatever was captured in this recognition burst before any restart
+        if (currentTranscriptRef.current) {
+          accumulatedFinal = currentTranscriptRef.current + ' '
+          lastInterim = ''
         }
-        // Always resolve with whatever we captured
-        resolve(currentTranscriptRef.current + '|||' + lastConfidence.toFixed(3))
+
+        // Chrome/Edge frequently stop continuous recognition prematurely after pauses or ~15s.
+        // Auto-restart until the candidate finishes speaking (5.5s post-speech silence or manual submit).
+        if (shouldContinueListening && !isEndingRef.current) {
+          try {
+            recognition.start()
+            return
+          } catch {
+            // Brief retry if recognition is still tearing down
+            setTimeout(() => {
+              if (shouldContinueListening && !isEndingRef.current && !settled) {
+                try {
+                  recognition.start()
+                } catch {
+                  if (!settled) {
+                    settled = true
+                    finishListeningRef.current = null
+                    setListening(false)
+                    resolve(currentTranscriptRef.current + '|||' + lastConfidence.toFixed(3))
+                  }
+                }
+              }
+            }, 150)
+            return
+          }
+        }
+
+        if (!settled) {
+          settled = true
+          finishListeningRef.current = null
+          setListening(false)
+          if (silenceTimerRef.current) {
+            clearTimeout(silenceTimerRef.current)
+            silenceTimerRef.current = null
+          }
+          const finalOut = (currentTranscriptRef.current || lastInterim).trim()
+          resolve(finalOut + '|||' + lastConfidence.toFixed(3))
+        }
       }
 
       recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
         console.warn('Speech recognition warning/error:', event.error)
-        if (event.error !== 'no-speech') {
+        if (event.error === 'no-speech' || event.error === 'aborted') {
+          // Non-fatal: let onend auto-restart so the candidate can think and finish speaking
+          return
+        }
+        if (event.error === 'network' && networkRetries < 3) {
+          networkRetries++
+          return
+        }
+        // Fatal permission/hardware error
+        shouldContinueListening = false
+        if (!settled) {
+          settled = true
+          finishListeningRef.current = null
           setListening(false)
-          if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current)
-          reject('Speech recognition error: ' + event.error)
+          if (silenceTimerRef.current) {
+            clearTimeout(silenceTimerRef.current)
+            silenceTimerRef.current = null
+          }
+          if (currentTranscriptRef.current.trim()) {
+            resolve(currentTranscriptRef.current.trim() + '|||' + lastConfidence.toFixed(3))
+          } else {
+            reject('Speech recognition error: ' + event.error)
+          }
         }
       }
 
       try {
         recognition.start()
       } catch (e) {
-        // Already started
         console.warn('Recognition already started')
       }
     })
@@ -583,13 +668,15 @@ export default function InterviewPage() {
   }
 
   const evaluateAnswer = async (question: string, answer: string, _questionIndex: number, responseDelay: number = 0, answerDuration: number = 0, asrConfidence: number = 1.0) => {
-    if (!interview || !sessionIdRef.current) {
+    if (!interview) {
       return {
         scores: { technical: 5, communication: 5, confidence: 5, problem_solving: 5 },
         scriptedDetection: null,
         nextQuestion: null,
         nextQuestionId: null,
-        newDifficulty: 'medium' as const
+        newDifficulty: 'medium' as const,
+        isWrapUp: true,
+        pacing: null
       }
     }
 
@@ -611,21 +698,30 @@ export default function InterviewPage() {
         })
       }).then(r => r.json()),
 
-      fetch(`/api/interview/session/${sessionIdRef.current}/answer`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${sessionTokenRef.current}`
-        },
-        body: JSON.stringify({
-          questionId,
-          answer,
-          questionIndex: _questionIndex,
-          timeLeft: timeLeftRef.current,
-          responseDelaySeconds: responseDelay,
-          answerDurationSeconds: answerDuration
+      sessionIdRef.current && sessionTokenRef.current
+        ? fetch(`/api/interview/session/${sessionIdRef.current}/answer`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${sessionTokenRef.current}`
+          },
+          body: JSON.stringify({
+            questionId,
+            answer,
+            questionIndex: _questionIndex,
+            timeLeft: timeLeftRef.current,
+            responseDelaySeconds: responseDelay,
+            answerDurationSeconds: answerDuration
+          })
+        }).then(async r => {
+          const json = await r.json()
+          if (!r.ok) {
+            console.warn('Answer API error:', json?.error || r.status)
+            return null
+          }
+          return json
         })
-      }).then(r => r.json())
+        : Promise.resolve(null)
     ])
 
     // Process scripted detection
@@ -640,7 +736,7 @@ export default function InterviewPage() {
       logViolation('Synthetic AI Voice Detected: ' + (evalData.voiceEvaluation.flags?.[0] || 'Unnatural speech pattern or virtual loopback'))
       toast.error('⚠️ Real Voice Required: Synthetic AI voice detected. Please speak in your natural human voice.', { duration: 6000 })
     }
-    const finalScore = evalData ? evalData.score : 5
+    const finalScore = typeof evalData?.score === 'number' ? evalData.score : 5
 
     // Normalize score to 4 metrics for frontend backwards-compatibility
     const scores = {
@@ -650,20 +746,37 @@ export default function InterviewPage() {
       problem_solving: finalScore
     }
 
+    // Fallback: if /answer API failed or no session exists, keep asking from local question pool while time remains
+    const minBuffer = getMinimumQuestionBufferSeconds(interview?.duration || 15)
+    let nextQuestion = evalData?.nextQuestion || null
+    let nextQuestionId = evalData?.nextQuestionId || null
+    let isWrapUp = evalData?.isWrapUp ?? !nextQuestion
+
+    if (!evalData && timeLeftRef.current >= minBuffer) {
+      const unused = fullQuestionPoolRef.current.find(
+        (pq: any) => !usedQuestionIdsRef.current.includes(pq.id) && !questionsRef.current.includes(pq.text)
+      )
+      if (unused) {
+        nextQuestion = unused.text
+        nextQuestionId = unused.id
+        isWrapUp = false
+      }
+    }
+
     return {
       scores,
       scriptedDetection,
-      nextQuestion: evalData?.nextQuestion || null,
-      nextQuestionId: evalData?.nextQuestionId || null,
+      nextQuestion,
+      nextQuestionId,
       newDifficulty: (evalData?.newDifficulty || 'medium') as 'easy' | 'medium' | 'hard',
-      isWrapUp: evalData?.isWrapUp ?? !evalData?.nextQuestion,
+      isWrapUp,
       pacing: evalData?.pacing || null
     }
   }
 
   const generateConversationalResponse = async (currentQuestion: string, answer: string, nextQuestion: string, isWrapUpPhase = false) => {
     if (!interview) return { responseText: `Thank you. ${nextQuestion}`, isFollowUp: false, followUpQuestion: null };
-    
+
     try {
       const res = await fetch('/api/generate-response', {
         method: 'POST',
@@ -807,7 +920,10 @@ export default function InterviewPage() {
         sessionIdRef.current = sessionData.sessionId
         setSessionToken(sessionData.sessionToken)
         sessionTokenRef.current = sessionData.sessionToken
-        
+        if (sessionManagerRef.current) {
+          sessionManagerRef.current.candidateToken = sessionData.sessionToken || ''
+        }
+
         const currentDiff = sessionData.difficultyLevel || 'medium'
         setDifficultyLevel(currentDiff as any)
         difficultyLevelRef.current = currentDiff as any
@@ -819,7 +935,7 @@ export default function InterviewPage() {
     // 3. Select the first question (starting at 'medium' difficulty)
     const initialDifficulty = 'medium'
     const firstQ = pool.find((q: any) => q.difficulty === initialDifficulty) || pool[0]
-    
+
     const activeQuestionsList = [firstQ.text]
     setQuestions(activeQuestionsList)
     questionsRef.current = activeQuestionsList
@@ -997,7 +1113,7 @@ export default function InterviewPage() {
           }
 
           const conversationalData = await generateConversationalResponse(question, answer, nextQText, false)
-          finalAudioText = conversationalData.responseText
+          finalAudioText = conversationalData.responseText || `Thank you. ${nextQText}`
 
           // Dynamic Probing Injection (only when time budget explicitly allows follow-ups)
           const allowFollowUp =
@@ -1008,7 +1124,13 @@ export default function InterviewPage() {
             setQuestions([...qs])
             questionsRef.current = qs
             toast('AI Follow-up question generated', { icon: '🧠', duration: 3000 })
-            finalAudioText = conversationalData.responseText
+            finalAudioText = conversationalData.responseText || conversationalData.followUpQuestion
+          } else {
+            // Guarantee the AI actually speaks the next question (even if LLM omitted it in transition text)
+            const qSnippet = nextQText.slice(0, 24).toLowerCase()
+            if (!finalAudioText.toLowerCase().includes(qSnippet)) {
+              finalAudioText = `${finalAudioText.trim()} ${nextQText}`
+            }
           }
         } else {
           const conversationalData = await generateConversationalResponse(question, answer, '', true)
@@ -1064,6 +1186,20 @@ export default function InterviewPage() {
         console.error('❌ Error in question loop:', err)
         setProcessingResponse(false)
         currentIndexRef.current++
+        const minBuffer = getMinimumQuestionBufferSeconds(interview?.duration || 15)
+        if (currentIndexRef.current >= qs.length && timeLeftRef.current >= minBuffer) {
+          const unused = fullQuestionPoolRef.current.find(
+            (pq: any) => !usedQuestionIdsRef.current.includes(pq.id) && !qs.includes(pq.text)
+          )
+          if (unused) {
+            qs.push(unused.text)
+            setQuestions([...qs])
+            questionsRef.current = qs
+            const updatedIds = [...usedQuestionIdsRef.current, unused.id]
+            setUsedQuestionIds(updatedIds)
+            usedQuestionIdsRef.current = updatedIds
+          }
+        }
         await new Promise(resolve => setTimeout(resolve, 1000))
         shouldSpeak = true
         continue
@@ -1127,16 +1263,23 @@ export default function InterviewPage() {
         confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } })
         confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } })
       }, 250)
-    }).catch(() => {})
+    }).catch(() => { })
 
     // Play completion audio NON-BLOCKING — don't wait for it
     playPreRecordedAudio('completion.mp3').catch(() =>
       playVoice(`Thank you ${interview?.candidate_name ?? 'candidate'}. Your interview is complete. Your report will be ready shortly.`).catch(() => { })
     )
 
-    const finalQuestions = questionsRef.current
-    const finalAnswers = answersRef.current
-    const finalScores = scoresRef.current
+    const finalQuestions = [...questionsRef.current]
+    const finalAnswers = [...answersRef.current]
+    const finalScores = [...scoresRef.current]
+
+    // Capture any in-progress spoken transcript if the timer expired mid-answer
+    const pendingTranscript = currentTranscriptRef.current.trim()
+    if (pendingTranscript && finalAnswers.length < finalQuestions.length) {
+      finalAnswers.push(pendingTranscript)
+      finalScores.push({ technical: 6, communication: 6, confidence: 6, problem_solving: 6 })
+    }
 
 
 
@@ -1158,9 +1301,12 @@ export default function InterviewPage() {
 
     if (finalAnswers.length > 0) {
       try {
+        const controller = new AbortController()
+        const reportTimeout = setTimeout(() => controller.abort(), 3500)
         const reportRes = await fetch('/api/generate-report', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             questions: finalQuestions,
             answers: finalAnswers,
@@ -1171,6 +1317,7 @@ export default function InterviewPage() {
             proctoringLog: violationLog
           })
         })
+        clearTimeout(reportTimeout)
 
         if (reportRes.ok) {
           report = await reportRes.json()
@@ -1342,13 +1489,12 @@ export default function InterviewPage() {
             </div>
 
             {/* Anti-Cheat Proctoring HUD Badge */}
-            <div className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border shadow-sm transition-colors ${
-              violationCount === 0
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : violationCount < 3
-                  ? 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse'
-                  : 'bg-red-50 text-red-700 border-red-300'
-            }`}>
+            <div className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border shadow-sm transition-colors ${violationCount === 0
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : violationCount < 3
+                ? 'bg-amber-50 text-amber-700 border-amber-300 animate-pulse'
+                : 'bg-red-50 text-red-700 border-red-300'
+              }`}>
               {violationCount === 0 ? (
                 <>
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -1429,93 +1575,77 @@ export default function InterviewPage() {
         })()}
 
         <main className={`flex-1 w-full gap-6 transition-all duration-500 ${showCodeEditor
-          ? 'grid grid-cols-1 lg:grid-cols-12 h-[calc(100vh-140px)] overflow-hidden'
+          ? 'max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 h-[calc(100vh-148px)] min-h-0 overflow-hidden'
           : 'max-w-6xl mx-auto grid lg:grid-cols-[400px_1fr] items-start'
           }`}>
           {/* Left Panel (Avatar + Chat) */}
           <div className={`transition-all duration-500 ${showCodeEditor
-            ? 'lg:col-span-4 flex flex-col h-full gap-4'
+            ? 'lg:col-span-4 flex flex-col h-full min-w-0 min-h-0 gap-4'
             : 'contents'
             }`}>
             {/* AI Avatar Section */}
-            <div className={`${showCodeEditor ? 'h-[200px] shrink-0' : 'hidden lg:block sticky top-8'}`}>
-              <div className={`relative rounded-3xl overflow-hidden shadow-2xl border-4 border-white bg-gradient-to-b from-blue-100 to-white ${showCodeEditor ? 'h-full w-full' : 'aspect-[3/4]'
-                }`}>
-                {/* Avatar Image with Speaking Animation */}
-                <motion.div
-                  className="absolute inset-0"
-                  animate={speaking ? {
-                    scale: [1, 1.03, 1],
-                    filter: ['brightness(1)', 'brightness(1.1)', 'brightness(1)']
-                  } : {
-                    scale: 1,
-                    filter: 'brightness(1)'
-                  }}
-                  transition={{ repeat: speaking ? Infinity : 0, duration: 1.5, ease: "easeInOut" }}
-                >
-                  <Image
-                    src="/aira-avatar.webp"
-                    width={640}
-                    height={640}
-                    priority
-                    alt="AIRA — AI Hiring Interviewer"
-                    className="w-full h-full object-cover object-top"
-                  />
-                  <div className="hidden absolute inset-0 bg-gradient-to-b from-blue-50 to-indigo-100 flex items-center justify-center">
-                    <span className={`${showCodeEditor ? 'text-6xl' : 'text-9xl'}`}>👩‍💼</span>
-                  </div>
-                </motion.div>
-
-                {/* Speaking Indicator */}
-                <AnimatePresence>
-                  {speaking && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: 20 }}
-                      className="absolute bottom-6 left-6 right-6 bg-white/90 backdrop-blur-md p-4 rounded-2xl shadow-lg border border-white/50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="flex gap-1 h-4 items-center">
-                          {[1, 2, 3, 4].map(i => (
-                            <motion.div
-                              key={i}
-                              animate={{ height: [8, 16, 8] }}
-                              transition={{ repeat: Infinity, duration: 0.5, delay: i * 0.1 }}
-                              className="w-1 bg-blue-600 rounded-full"
-                            />
-                          ))}
-                        </div>
-                        <span className="text-sm font-medium text-blue-900">AI is speaking...</span>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+            <div className={`${showCodeEditor ? 'h-[156px] shrink-0' : 'hidden lg:block sticky top-8'}`}>
+              <div className={`relative rounded-3xl overflow-hidden shadow-lg bg-white border transition-all duration-300 ${
+                speaking
+                  ? 'border-blue-300 ring-4 ring-blue-500/15'
+                  : listening
+                    ? 'border-emerald-300 ring-4 ring-emerald-500/15'
+                    : 'border-slate-200/80'
+              } ${showCodeEditor ? 'h-full w-full' : 'aspect-[3/4]'}`}>
+                <AiraAvatar
+                  speaking={speaking}
+                  listening={listening}
+                  thinking={processingResponse}
+                  compact={showCodeEditor}
+                />
               </div>
             </div>
 
             {/* Chat Interface */}
-            <div className={`flex flex-col bg-white/60 backdrop-blur-xl rounded-3xl shadow-xl border border-white/50 overflow-hidden relative ${showCodeEditor ? 'flex-1' : 'h-[600px] lg:h-[700px]'
+            <div className={`flex flex-col bg-white/80 backdrop-blur-xl rounded-3xl shadow-lg border border-slate-200/80 overflow-hidden relative min-w-0 min-h-0 ${showCodeEditor ? 'flex-1' : 'h-[600px] lg:h-[700px]'
               }`}>
               {/* Voice Visualizer Area */}
-              <div className="p-4 bg-white/40 border-b border-slate-100/50 flex items-center justify-center shrink-0">
+              <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-center shrink-0">
                 <VoiceWave isAISpeaking={speaking} isCandidateSpeaking={listening} />
               </div>
 
-              {/* Chat Area */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide">
+              {/* Chat Area — full conversation history + active turn */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 scrollbar-hide">
+                {questions.slice(0, currentQ).map((prevQ, idx) => (
+                  <div key={`history-${idx}`} className="space-y-3 opacity-80">
+                    <div className="flex gap-3 max-w-[90%]">
+                      <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold shrink-0">
+                        AI
+                      </div>
+                      <div className="bg-slate-50 px-4 py-3 rounded-2xl rounded-tl-none border border-slate-200/70 text-slate-700 text-sm leading-relaxed">
+                        {prevQ}
+                      </div>
+                    </div>
+                    {answers[idx] && (
+                      <div className="flex gap-3 max-w-[90%] ml-auto flex-row-reverse">
+                        <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold shrink-0">
+                          Me
+                        </div>
+                        <div className="bg-blue-50 text-slate-800 px-4 py-3 rounded-2xl rounded-tr-none border border-blue-100 text-sm leading-relaxed">
+                          {answers[idx]}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={currentQ}
-                    initial={{ opacity: 0, x: -20 }}
+                    initial={{ opacity: 0, x: -16 }}
                     animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    className="flex gap-4 max-w-[85%]"
+                    exit={{ opacity: 0, x: -16 }}
+                    className="flex gap-3 max-w-[92%]"
                   >
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-lg shrink-0">
-                      <span className="text-sm font-bold">AI</span>
+                    <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-md shrink-0">
+                      <span className="text-xs font-bold">AI</span>
                     </div>
-                    <div className="bg-white p-5 rounded-2xl rounded-tl-none shadow-md border border-gray-100 text-gray-800 leading-relaxed">
+                    <div className="bg-white p-4 rounded-2xl rounded-tl-none shadow-sm border border-slate-200/80 text-slate-800 text-sm leading-relaxed">
                       {questions[currentQ] || 'Loading question...'}
                     </div>
                   </motion.div>
@@ -1523,14 +1653,14 @@ export default function InterviewPage() {
 
                 {transcript && (
                   <motion.div
-                    initial={{ opacity: 0, x: 20 }}
+                    initial={{ opacity: 0, x: 16 }}
                     animate={{ opacity: 1, x: 0 }}
-                    className="flex gap-4 max-w-[85%] ml-auto flex-row-reverse"
+                    className="flex gap-3 max-w-[92%] ml-auto flex-row-reverse"
                   >
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white shadow-lg shrink-0">
-                      <span className="text-sm font-bold">Me</span>
+                    <div className="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-white shadow-md shrink-0">
+                      <span className="text-xs font-bold">Me</span>
                     </div>
-                    <div className="bg-gradient-to-br from-blue-600 to-blue-700 text-white p-5 rounded-2xl rounded-tr-none shadow-md leading-relaxed">
+                    <div className="bg-gradient-to-br from-blue-600 to-blue-700 text-white p-4 rounded-2xl rounded-tr-none shadow-md text-sm leading-relaxed">
                       {transcript}
                     </div>
                   </motion.div>
@@ -1538,13 +1668,22 @@ export default function InterviewPage() {
               </div>
 
               {/* Input Area */}
-              <div className="p-6 bg-white border-t border-gray-100">
+              <div className="p-4 bg-white border-t border-slate-100 shrink-0">
                 <div className="flex items-center gap-4">
                   <div className="flex-1 bg-gray-50 rounded-2xl p-4 border border-gray-200 flex items-center gap-3 transition-colors focus-within:border-blue-300 focus-within:ring-4 focus-within:ring-blue-50">
                     {listening ? (
-                      <div className="flex items-center gap-2 text-blue-600 w-full">
-                        <Mic className="w-5 h-5 animate-pulse" />
-                        <span className="font-medium animate-pulse">Listening...</span>
+                      <div className="flex items-center justify-between gap-3 w-full">
+                        <div className="flex items-center gap-2 text-blue-600">
+                          <Mic className="w-5 h-5 animate-pulse" />
+                          <span className="font-medium animate-pulse">Listening to your full answer...</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => finishListeningRef.current?.()}
+                          className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shrink-0 shadow-sm cursor-pointer"
+                        >
+                          Done Speaking
+                        </button>
                       </div>
                     ) : processingResponse ? (
                       <div className="flex items-center gap-2 text-purple-600 w-full">
@@ -1573,7 +1712,7 @@ export default function InterviewPage() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 20 }}
-              className="lg:col-span-8 h-full"
+              className="lg:col-span-8 h-full min-w-0 min-h-0"
             >
               <CodeEditor
                 initialCode={code}
@@ -1716,11 +1855,10 @@ export default function InterviewPage() {
                         setSelectedLanguage(lang.label)
                         toast.success(`Language switched to ${lang.label}!`, { icon: lang.flag })
                       }}
-                      className={`py-2 px-2 rounded-xl text-center border transition-all ${
-                        isCurrent
-                          ? 'border-blue-600 bg-blue-50 text-blue-900 font-bold shadow-sm ring-1 ring-blue-200'
-                          : 'border-slate-200 bg-slate-50 hover:bg-white text-slate-700'
-                      }`}
+                      className={`py-2 px-2 rounded-xl text-center border transition-all ${isCurrent
+                        ? 'border-blue-600 bg-blue-50 text-blue-900 font-bold shadow-sm ring-1 ring-blue-200'
+                        : 'border-slate-200 bg-slate-50 hover:bg-white text-slate-700'
+                        }`}
                     >
                       <div className="text-lg mb-0.5">{lang.flag}</div>
                       <div className="text-[11px] truncate">{lang.label.split(' ')[0]}</div>
@@ -1743,21 +1881,12 @@ export default function InterviewPage() {
             {/* Background elements */}
             <div className="absolute top-0 right-0 p-32 bg-blue-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
 
-            <div className="aspect-[4/5] rounded-2xl overflow-hidden relative mb-6 border border-slate-700">
-              <Image
-                src="/aira-avatar.webp"
-                width={640}
-                height={640}
-                alt="AIRA — AI Hiring Interviewer"
-                className="w-full h-full object-cover object-top"
-              />
-              <div className="hidden absolute inset-0 bg-slate-800 flex items-center justify-center text-6xl">
-                👩‍💼
-              </div>
+            <div className="aspect-[4/5] rounded-2xl overflow-hidden relative mb-6 border border-slate-700 bg-white">
+              <AiraAvatar speaking={false} listening={false} thinking={false} />
 
-              <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-900 p-4 pb-6">
+              <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-slate-900/90 via-slate-900/50 to-transparent p-4 pb-5">
                 <p className="text-white font-bold text-lg">AIRA</p>
-                <p className="text-slate-300 text-sm">Lead Technical AI Interviewer</p>
+                <p className="text-slate-200 text-sm">Lead Technical AI Interviewer</p>
               </div>
               <div className="absolute top-4 right-4 bg-slate-900/80 backdrop-blur-sm border border-slate-700 px-3 py-1.5 rounded-full flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
