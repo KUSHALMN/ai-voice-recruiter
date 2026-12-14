@@ -38,9 +38,9 @@ export async function POST(request: NextRequest) {
 
     // 2. Maximum length guard (prevent API quota draining and latency spikes)
     const trimmedText = text.trim()
-    if (trimmedText.length > 500) {
+    if (trimmedText.length > 1500) {
       return NextResponse.json(
-        { error: 'Speech text exceeds maximum length of 500 characters per synthesis.' },
+        { error: 'Speech text exceeds maximum length of 1500 characters per synthesis.' },
         { status: 400 }
       )
     }

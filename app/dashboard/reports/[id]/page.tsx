@@ -46,7 +46,7 @@ export default function ReportDetailPage() {
 
   const fetchReport = useCallback(async (id: string, isPolling = false) => {
     try {
-      const res = await fetch(`/api/get-single-report?id=${id}`)
+      const res = await fetch(`/api/get-single-report?id=${id}`, { cache: 'no-store' })
       const json = await res.json()
 
       if (!res.ok) {
