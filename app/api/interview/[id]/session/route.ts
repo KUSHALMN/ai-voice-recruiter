@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/supabase-admin'
-import { signCandidateJWT } from '@/lib/auth-candidate'
+import { signCandidateJWT, verifyCandidateJWT } from '@/lib/auth-candidate'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,16 +37,32 @@ export async function POST(
         .limit(1)
 
       if (!checkError && existingSession && existingSession.length > 0) {
-        console.log(`ℹ️ Session already exists for interview ${interviewId}: ${existingSession[0].id}`)
+        const sessionRow = existingSession[0]
+        let activeToken = sessionRow.session_token || ''
+
+        // Re-sign a fresh candidate JWT if missing, expired, or signed with a rotated secret
+        if (!activeToken || !verifyCandidateJWT(activeToken)) {
+          activeToken = signCandidateJWT({
+            interviewId: interview.id,
+            candidateEmail: interview.candidate_email || '',
+            candidateName: interview.candidate_name || 'Candidate'
+          })
+          await supabase
+            .from('interview_sessions')
+            .update({ session_token: activeToken })
+            .eq('id', sessionRow.id)
+        }
+
+        console.log(`ℹ️ Session already exists for interview ${interviewId}: ${sessionRow.id}`)
         return NextResponse.json({
           success: true,
-          sessionId: existingSession[0].id,
-          sessionToken: existingSession[0].session_token || '',
-          currentQuestionIndex: existingSession[0].current_question_index || 0,
-          difficultyLevel: existingSession[0].difficulty_level || 'medium',
-          questions: existingSession[0].questions || [],
-          answers: existingSession[0].answers || [],
-          scores: existingSession[0].scores || {}
+          sessionId: sessionRow.id,
+          sessionToken: activeToken,
+          currentQuestionIndex: sessionRow.current_question_index || 0,
+          difficultyLevel: sessionRow.difficulty_level || 'medium',
+          questions: sessionRow.questions || [],
+          answers: sessionRow.answers || [],
+          scores: sessionRow.scores || {}
         })
       }
 
