@@ -28,20 +28,20 @@ export type CreateInterviewInput = z.infer<typeof createInterviewSchema>
 
 // ── save-interview ──────────────────────────────────────────────────
 export const saveInterviewSchema = z.object({
-  interviewId: z.string().uuid('Invalid interview ID'),
-  questions: z.array(z.string()).optional().default([]),
-  answers: z.array(z.string()).optional().default([]),
+  interviewId: z.string().min(1, 'Interview ID is required'),
+  questions: z.array(z.string()).nullish().transform(v => v ?? []),
+  answers: z.array(z.string()).nullish().transform(v => v ?? []),
   report: z.object({
-    summary: z.string().optional(),
-    recommendation: z.string().optional(),
-    scores: z.record(z.string(), z.any()).optional(),
-    strengths: z.array(z.string()).optional(),
-    weaknesses: z.array(z.string()).optional(),
-    integrity_notes: z.string().optional(),
-  }).optional(),
+    summary: z.string().nullish(),
+    recommendation: z.string().nullish(),
+    scores: z.record(z.string(), z.any()).nullish(),
+    strengths: z.array(z.string()).nullish(),
+    weaknesses: z.array(z.string()).nullish(),
+    integrity_notes: z.string().nullish(),
+  }).passthrough().nullish(),
   finalScores: z.any().optional(),
-  fullTranscript: z.string().optional().default(''),
-})
+  fullTranscript: z.string().nullish().transform(v => v ?? ''),
+}).passthrough()
 
 // ── evaluate-answer ─────────────────────────────────────────────────
 export const evaluateAnswerSchema = z.object({

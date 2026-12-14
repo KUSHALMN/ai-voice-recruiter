@@ -90,7 +90,8 @@ export async function POST(request: NextRequest) {
                     },
                     transcript: fullTranscript || '',
                     scores: normalizedScores,
-                    recommendation: report?.recommendation || ''
+                    recommendation: report?.recommendation || '',
+                    completed_at: new Date().toISOString()
                 })
             sessionError = error
         }
