@@ -26,32 +26,34 @@ export default function CodeEditor({
     };
 
     return (
-        <div className="flex flex-col h-full bg-[#1e1e1e] rounded-xl overflow-hidden shadow-2xl border border-gray-700">
+        <div className="flex flex-col h-full w-full min-w-0 min-h-0 bg-[#1e1e1e] rounded-2xl overflow-hidden shadow-2xl border border-slate-800">
             {/* Toolbar */}
-            <div className="flex items-center justify-between px-4 py-3 bg-[#252526] border-b border-[#333]">
-                <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2 text-blue-400">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#252526] border-b border-[#333] shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2 text-blue-400 shrink-0">
                         <Code2 className="w-5 h-5" />
-                        <span className="font-semibold text-sm">Live Code Editor</span>
+                        <span className="font-semibold text-sm whitespace-nowrap">Live Code Editor</span>
                     </div>
-                    <div className="h-4 w-px bg-gray-600 mx-2"></div>
+                    <div className="h-4 w-px bg-gray-600 mx-1 shrink-0"></div>
                     <select
                         value={currentLang}
                         onChange={(e) => setCurrentLang(e.target.value)}
-                        className="bg-[#3c3c3c] text-gray-200 text-xs rounded px-2 py-1 border border-gray-600 focus:outline-none focus:border-blue-500"
+                        className="bg-[#3c3c3c] text-gray-200 text-xs rounded-lg px-2.5 py-1.5 border border-gray-600 focus:outline-none focus:border-blue-500 cursor-pointer"
                     >
                         <option value="javascript">JavaScript</option>
                         <option value="typescript">TypeScript</option>
                         <option value="python">Python</option>
                         <option value="java">Java</option>
+                        <option value="cpp">C++</option>
+                        <option value="go">Go</option>
                     </select>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                     <button
                         onClick={() => onSubmit(code)}
                         disabled={isSubmitting}
-                        className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded-md text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm cursor-pointer"
                     >
                         {isSubmitting ? (
                             <span className="flex items-center gap-1 px-1">
@@ -67,7 +69,7 @@ export default function CodeEditor({
             </div>
 
             {/* Editor Area */}
-            <div className="flex-1 relative">
+            <div className="flex-1 min-h-0 relative">
                 <Editor
                     height="100%"
                     defaultLanguage={currentLang}
