@@ -6,6 +6,7 @@ import { evaluateVoiceAuthenticity } from '@/lib/security/voiceAuthenticity'
 import { AdaptiveDifficultyEngine, Question } from '@/lib/ai/adaptiveDifficulty'
 import { calculateTargetQuestions, evaluateInterviewPacing, getMinimumQuestionBufferSeconds } from '@/lib/interview/pacingManager'
 import Groq from 'groq-sdk'
+import { createGroqCompletionWithFallback } from '@/lib/ai/groqModels'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -42,9 +43,8 @@ JSON Schema:
 }`
 
   try {
-    const chatCompletion = await groq.chat.completions.create({
+    const chatCompletion = await createGroqCompletionWithFallback(groq, {
       messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
       temperature: 0.7,
       response_format: { type: 'json_object' }
     })
@@ -128,9 +128,15 @@ export async function POST(
     let questionObj = questionPool.find(q => q.id === questionId)
     const questionText = questionObj ? questionObj.text : 'General Question'
 
-    // 5. Evaluate the answer
+    // 5. Evaluate the answer (resilient fallback so transient LLM issues don't abort the interview)
     console.log(`⌛ Scoring answer to: "${questionText.substring(0, 40)}..."`)
-    const evalResult = await evaluateAnswer(questionText, answer, interview.job_title)
+    let evalResult: { score: number; brief_feedback: string }
+    try {
+      evalResult = await evaluateAnswer(questionText, answer, interview.job_title)
+    } catch (evalErr) {
+      console.warn('evaluateAnswer fallback triggered:', evalErr)
+      evalResult = { score: 6, brief_feedback: 'Response recorded.' }
+    }
     console.log(`✅ Score: ${evalResult.score}/10`)
     // 5b. Voice Authenticity & Synthetic Speech Detection
     const voiceEvaluation = evaluateVoiceAuthenticity({
@@ -149,9 +155,9 @@ export async function POST(
 
 
     // 6. Update Adaptive Difficulty state
-    // Load historical scores to reconstruct state
-    const previousScores: any[] = session.scores || []
-    const scoreHistory = previousScores.map(s => typeof s === 'number' ? s : s.score || 5)
+    // Safely normalize session.scores (initial DB row may store an object instead of an array)
+    const previousScores: any[] = Array.isArray(session.scores) ? session.scores : []
+    const scoreHistory = previousScores.map(s => typeof s === 'number' ? s : s?.score || 5)
     
     const engine = AdaptiveDifficultyEngine.reconstructFromHistory(scoreHistory)
     const action = engine.recordAnswer(evalResult.score)
@@ -160,7 +166,8 @@ export async function POST(
     const totalDurationMinutes = interview.duration || 15
     const minBufferSeconds = getMinimumQuestionBufferSeconds(totalDurationMinutes)
     const pacingTargets = calculateTargetQuestions(totalDurationMinutes, interview.interview_type || 'technical')
-    const questionsAnsweredCount = (session.answers?.length || 0) + 1
+    const existingAnswers: any[] = Array.isArray(session.answers) ? session.answers : []
+    const questionsAnsweredCount = existingAnswers.length + 1
     const remainingSeconds = typeof timeLeft === 'number' ? timeLeft : null
 
     let pacingEval = null
@@ -177,7 +184,7 @@ export async function POST(
     let nextQuestionObj: Question | null = null
     
     // Find all answered question IDs so far in this session
-    const askedQuestionsText: string[] = session.questions || []
+    const askedQuestionsText: string[] = Array.isArray(session.questions) ? session.questions : []
     const answeredIds = questionPool
       .filter(q => askedQuestionsText.includes(q.text) || q.id === questionId)
       .map(q => q.id)
@@ -216,7 +223,7 @@ export async function POST(
     }
 
     // 9. Prepare update arrays
-    const updatedAnswers = [...(session.answers || []), answer]
+    const updatedAnswers = [...existingAnswers, answer]
     const updatedScores = [...previousScores, {
       questionId,
       questionText,
