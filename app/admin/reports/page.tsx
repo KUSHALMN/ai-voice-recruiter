@@ -3,8 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { Download, Filter, Search, FileText, Calendar, User } from 'lucide-react'
-import Sidebar from '@/components/Sidebar'
-import TopBar from '@/components/TopBar'
+import ResponsiveLayout from '@/components/ResponsiveLayout'
 import BackButton from '@/components/BackButton'
 import { supabase } from '@/lib/supabase'
 import toast from 'react-hot-toast'
@@ -155,21 +154,17 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="flex h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
-      <Sidebar />
-      <div className="flex-1 flex flex-col">
-        <TopBar />
-        <main className="flex-1 p-6 overflow-auto">
-          <div className="max-w-7xl mx-auto">
-            <div className="mb-4">
-              <BackButton fallbackUrl="/admin" label="Back to Admin Dashboard" />
-            </div>
-            <div className="mb-8">
-              <h1 className="text-3xl font-bold text-slate-800 mb-2">Interview Reports</h1>
-              <p className="text-slate-600">View and analyze completed interview evaluations</p>
-            </div>
+    <ResponsiveLayout>
+      <div className="max-w-7xl mx-auto">
+        <div className="mb-4">
+          <BackButton fallbackUrl="/admin" label="Back to Admin Dashboard" />
+        </div>
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold text-slate-900 mb-2">Interview Reports</h1>
+          <p className="text-slate-600">View and analyze completed interview evaluations</p>
+        </div>
 
-            <div className="bg-white/80 backdrop-blur-sm border border-slate-200 rounded-2xl shadow-xl p-6 mb-8">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 mb-8">
               <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
                 <div className="flex gap-4 items-center">
                   <div className="flex items-center gap-2">
@@ -307,7 +302,7 @@ export default function ReportsPage() {
                     </span>
                     <button
                       onClick={() => window.open(`/dashboard/reports/${report.interview_id}`, '_blank')}
-                      className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:from-indigo-700 hover:to-purple-700  text-sm"
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium transition-colors cursor-pointer"
                     >
                       View Full Report
                     </button>
@@ -323,9 +318,7 @@ export default function ReportsPage() {
                 <p className="text-slate-500 text-sm">Try adjusting your filters</p>
               </div>
             )}
-          </div>
-        </main>
       </div>
-    </div>
+    </ResponsiveLayout>
   )
 }

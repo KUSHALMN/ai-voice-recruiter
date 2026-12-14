@@ -251,8 +251,8 @@ export default function AdminPage() {
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full liquid-glass-pill text-indigo-800 text-xs font-semibold tracking-wide mb-3">
-                <Shield className="w-3.5 h-3.5 text-indigo-600" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full liquid-glass-pill text-blue-800 text-xs font-semibold tracking-wide mb-3">
+                <Shield className="w-3.5 h-3.5 text-blue-600" />
                 <span>Executive Governance & AI Telemetry</span>
               </div>
               <h1 className="font-claude-serif text-2xl sm:text-3xl lg:text-3xl font-semibold text-slate-900 tracking-tight leading-tight">
@@ -267,14 +267,14 @@ export default function AdminPage() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => router.push('/admin/templates')}
-                className="px-4 py-2.5 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 rounded-xl flex items-center gap-2 shadow-md shadow-indigo-500/25 transition-all cursor-pointer"
+                className="px-4 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl flex items-center gap-2 shadow-sm transition-all cursor-pointer"
               >
                 <Database className="w-3.5 h-3.5" />
                 Template Engine
               </button>
               <button
                 onClick={() => router.push('/admin/reports')}
-                className="px-4 py-2.5 text-xs font-semibold text-slate-800 hover:text-indigo-800 liquid-glass-pill hover:bg-white rounded-xl flex items-center gap-2 transition-all cursor-pointer"
+                className="px-4 py-2.5 text-xs font-semibold text-slate-800 hover:text-blue-700 liquid-glass-pill hover:bg-white rounded-xl flex items-center gap-2 transition-all cursor-pointer"
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 Global Reports

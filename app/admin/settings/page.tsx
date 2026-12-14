@@ -3,8 +3,7 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Settings, Save, Key, Database, Users, Shield, Bell } from 'lucide-react'
-import Sidebar from '@/components/Sidebar'
-import TopBar from '@/components/TopBar'
+import ResponsiveLayout from '@/components/ResponsiveLayout'
 import BackButton from '@/components/BackButton'
 import { supabase } from '@/lib/supabase'
 import toast from 'react-hot-toast'
@@ -75,37 +74,33 @@ export default function AdminSettingsPage() {
   }
 
   return (
-    <div className="flex h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
-      <Sidebar />
-      <div className="flex-1 flex flex-col">
-        <TopBar />
-        <main className="flex-1 overflow-auto p-6">
-          <div className="max-w-6xl mx-auto">
-            <div className="mb-4">
-              <BackButton fallbackUrl="/admin" label="Back to Admin Dashboard" />
-            </div>
-            <motion.div
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              className="mb-8"
-            >
-              <div className="flex items-center gap-3 mb-2">
-                <Settings className="w-8 h-8 text-indigo-600" />
-                <h1 className="text-3xl font-bold text-slate-800">System Configuration</h1>
-              </div>
-              <p className="text-slate-600">Manage platform settings and user access</p>
-            </motion.div>
+    <ResponsiveLayout>
+      <div className="max-w-6xl mx-auto">
+        <div className="mb-4">
+          <BackButton fallbackUrl="/admin" label="Back to Admin Dashboard" />
+        </div>
+        <motion.div
+          initial={false}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-8"
+        >
+          <div className="flex items-center gap-3 mb-2">
+            <Settings className="w-8 h-8 text-blue-600" />
+            <h1 className="text-3xl font-bold text-slate-900">System Configuration</h1>
+          </div>
+          <p className="text-slate-600">Manage platform settings and user access</p>
+        </motion.div>
 
-            <div className="grid lg:grid-cols-2 gap-6">
-              {/* General Settings */}
-              <motion.div
-                initial={false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.1 }}
-                className="bg-white/80 backdrop-blur-sm border border-slate-200 rounded-2xl shadow-xl p-6"
-              >
-                <div className="flex items-center gap-3 mb-6">
-                  <Database className="w-6 h-6 text-indigo-600" />
+        <div className="grid lg:grid-cols-2 gap-6">
+          {/* General Settings */}
+          <motion.div
+            initial={false}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6"
+          >
+            <div className="flex items-center gap-3 mb-6">
+              <Database className="w-6 h-6 text-blue-600" />
                   <h2 className="text-xl font-bold text-slate-800">General Settings</h2>
                 </div>
 
@@ -304,15 +299,13 @@ export default function AdminSettingsPage() {
               <button
                 onClick={saveSettings}
                 disabled={loading}
-                className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg hover:from-indigo-700 hover:to-purple-700  disabled:opacity-50"
+                className="flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Save className="w-5 h-5" />
                 {loading ? 'Saving...' : 'Save Settings'}
               </button>
             </motion.div>
-          </div>
-        </main>
       </div>
-    </div>
+    </ResponsiveLayout>
   )
 }

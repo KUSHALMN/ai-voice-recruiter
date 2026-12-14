@@ -296,12 +296,12 @@ export default function AdminTemplatesPage() {
               className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 liquid-glass-pill hover:bg-white rounded-xl flex items-center gap-2 shadow-xs transition-all cursor-pointer"
               title="Reset templates to factory defaults"
             >
-              <RotateCcw className="w-3.5 h-3.5 text-indigo-600" />
+              <RotateCcw className="w-3.5 h-3.5 text-blue-600" />
               Reset Defaults
             </button>
             <button
               onClick={openCreateModal}
-              className="px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 rounded-xl flex items-center gap-2 shadow-md shadow-indigo-500/20 transition-all cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl flex items-center gap-2 shadow-sm transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               New Blueprint
@@ -317,8 +317,8 @@ export default function AdminTemplatesPage() {
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full liquid-glass-pill text-indigo-800 text-xs font-semibold tracking-wide mb-3">
-                <Shield className="w-3.5 h-3.5 text-indigo-600" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full liquid-glass-pill text-blue-800 text-xs font-semibold tracking-wide mb-3">
+                <Shield className="w-3.5 h-3.5 text-blue-600" />
                 <span>Executive Template Engine & Rubrics</span>
               </div>
               <h1 className="font-claude-serif text-3xl sm:text-4xl lg:text-4xl font-semibold text-slate-900 tracking-tight leading-snug">
