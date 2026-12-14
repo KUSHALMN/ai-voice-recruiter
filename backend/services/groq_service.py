@@ -283,13 +283,15 @@ Respond ONLY with JSON:
 
         focus = "coding problems, algorithmic challenges, and data structure implementation" if interview_type.lower() == "technical" else "relevant domain skills and practical problem solving"
 
+        resume_snippet = f"Candidate Resume Snippet:\n{resume_text[:2500]}" if resume_text else ""
+
         prompt = f"""Generate exactly {q_count} interview questions for a {candidate_type} {job_title} position.
 
 Job Description: {job_description}
 Interview Type: {interview_type}
 Candidate Level: {candidate_type}
 Focus Area: {focus}
-{f'Candidate Resume Snippet:\n{resume_text[:2500]}' if resume_text else ''}
+{resume_snippet}
 
 Respond ONLY with a valid JSON object:
 {{
